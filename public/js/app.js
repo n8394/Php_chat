@@ -30,12 +30,12 @@ const App = {
     initNotifications() {
         this.createNotificationSound();
 
-        if ('Notification' in window && Notification.permission === 'default') {
-            Notification.requestPermission().then(p => {
-                this.notificationsEnabled = p === 'granted';
-            });
-        } else if ('Notification' in window) {
-            this.notificationsEnabled = Notification.permission === 'granted';
+        if ('Notification' in window) {
+            if (Notification.permission === 'granted') {
+                this.notificationsEnabled = true;
+            } else if (Notification.permission === 'default') {
+                this.showNotificationPrompt();
+            }
         }
 
         let container = document.getElementById('toastContainer');
@@ -45,6 +45,41 @@ const App = {
             container.className = 'toast-container';
             document.body.appendChild(container);
         }
+    },
+
+    showNotificationPrompt() {
+        const existing = document.getElementById('notifPrompt');
+        if (existing) existing.remove();
+
+        const prompt = document.createElement('div');
+        prompt.id = 'notifPrompt';
+        prompt.className = 'notif-prompt';
+        prompt.innerHTML = `
+            <div class="notif-prompt-icon">&#128276;</div>
+            <div class="notif-prompt-body">
+                <div class="notif-prompt-title">Включить уведомления?</div>
+                <div class="notif-prompt-text">Вы будете получать уведомления о новых сообщениях, даже когда вкладка не активна</div>
+            </div>
+            <div class="notif-prompt-actions">
+                <button class="notif-prompt-btn notif-prompt-allow" id="notifAllow">Включить</button>
+                <button class="notif-prompt-btn notif-prompt-dismiss" id="notifDismiss">Позже</button>
+            </div>
+        `;
+        document.body.appendChild(prompt);
+        requestAnimationFrame(() => prompt.classList.add('notif-prompt-show'));
+
+        document.getElementById('notifAllow').addEventListener('click', () => {
+            Notification.requestPermission().then(p => {
+                this.notificationsEnabled = p === 'granted';
+            });
+            prompt.classList.remove('notif-prompt-show');
+            setTimeout(() => prompt.remove(), 300);
+        });
+
+        document.getElementById('notifDismiss').addEventListener('click', () => {
+            prompt.classList.remove('notif-prompt-show');
+            setTimeout(() => prompt.remove(), 300);
+        });
     },
 
     createNotificationSound() {
