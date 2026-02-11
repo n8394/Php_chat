@@ -75,6 +75,14 @@ class Router
                 }
             ),
 
+            $method === 'POST' && $uri === '/api/conversations/group' => $this->requireAuth(
+                function ($uid) use ($body, $messenger) {
+                    $name = $body['name'] ?? '';
+                    $memberIds = $body['member_ids'] ?? [];
+                    $this->json($messenger->createGroupConversation($name, $uid, $memberIds));
+                }
+            ),
+
             $method === 'GET' && $uri === '/api/poll' => $this->handlePoll($messenger),
 
             default => $this->json(['error' => 'Not found'], 404),

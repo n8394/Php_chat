@@ -34,6 +34,7 @@ public/
 - POST /api/messages/send - Send message
 - GET /api/users/search?q= - Search users
 - POST /api/conversations/direct - Create/get direct conversation
+- POST /api/conversations/group - Create group conversation
 - GET /api/poll - Long polling for new messages
 
 ## Database Tables

@@ -6,6 +6,8 @@ const App = {
     pollTimer: null,
     lastMessageId: 0,
     searchDebounce: null,
+    groupMode: false,
+    selectedGroupMembers: [],
 
     async init() {
         try {
@@ -162,10 +164,22 @@ const App = {
             </div>
             <div class="modal-overlay hidden" id="newChatModal">
                 <div class="modal">
-                    <h3>Новый чат</h3>
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
+                        <h3 style="margin:0" id="newChatTitle">Новый чат</h3>
+                        <div style="display:flex;gap:8px">
+                            <button class="icon-btn" id="toggleGroupBtn" onclick="App.toggleGroupMode()" title="Групповой чат" style="font-size:14px">&#128101;</button>
+                        </div>
+                    </div>
+                    <div id="groupNameField" class="hidden">
+                        <input type="text" placeholder="Название группы..." id="groupNameInput" style="margin-bottom:8px">
+                    </div>
+                    <div id="selectedMembersContainer" class="hidden" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>
                     <input type="text" placeholder="Поиск пользователей..." id="userSearchInput" oninput="App.searchUsers(this.value)">
                     <div class="user-search-results" id="userSearchResults"></div>
-                    <button class="btn" style="margin-top:12px;background:var(--border)" onclick="App.closeNewChat()">Отмена</button>
+                    <div id="groupActions" class="hidden" style="margin-top:12px">
+                        <button class="btn" onclick="App.createGroupChat()">Создать группу</button>
+                    </div>
+                    <button class="btn" style="margin-top:8px;background:var(--border)" onclick="App.closeNewChat()">Отмена</button>
                 </div>
             </div>
         `;
@@ -208,9 +222,9 @@ const App = {
 
         list.innerHTML = this.conversations.map(conv => {
             const isActive = this.currentConversation && this.currentConversation.id === conv.id;
-            const initial = (conv.name || '?')[0].toUpperCase();
-            const color = conv.other_user?.avatar_color || '#6366f1';
-            const isOnline = conv.other_user?.is_online;
+            const initial = conv.is_group ? '&#128101;' : (conv.name || '?')[0].toUpperCase();
+            const color = conv.is_group ? '#6366f1' : (conv.other_user?.avatar_color || '#6366f1');
+            const isOnline = !conv.is_group && conv.other_user?.is_online;
             const lastMsg = conv.last_message;
             const lastText = lastMsg
                 ? (lastMsg.user_id == this.user.id ? 'Вы: ' : '') + this.truncate(lastMsg.content, 35)
@@ -247,17 +261,20 @@ const App = {
         const chatArea = document.getElementById('chatArea');
         chatArea.classList.add('visible');
 
-        const color = conv.other_user?.avatar_color || '#6366f1';
+        const color = conv.is_group ? '#6366f1' : (conv.other_user?.avatar_color || '#6366f1');
         const initial = (conv.name || '?')[0].toUpperCase();
-        const isOnline = conv.other_user?.is_online;
+        const isOnline = !conv.is_group && conv.other_user?.is_online;
+        const statusText = conv.is_group
+            ? `${conv.members?.length || 0} участников`
+            : (isOnline ? 'В сети' : 'Не в сети');
 
         chatArea.innerHTML = `
             <div class="chat-header">
                 <button class="icon-btn" onclick="App.closeChat()" style="display:none" id="backBtn">&larr;</button>
-                <div class="avatar" style="background:${color}">${initial}</div>
+                <div class="avatar" style="background:${color}">${conv.is_group ? '&#128101;' : initial}</div>
                 <div class="chat-header-info">
                     <div class="chat-header-name">${this.escapeHtml(conv.name)}</div>
-                    <div class="chat-header-status ${isOnline ? 'online' : ''}">${isOnline ? 'В сети' : 'Не в сети'}</div>
+                    <div class="chat-header-status ${isOnline ? 'online' : ''}">${statusText}</div>
                 </div>
             </div>
             <div class="messages-container" id="messagesContainer"></div>
@@ -417,14 +434,94 @@ const App = {
     },
 
     openNewChat() {
+        this.groupMode = false;
+        this.selectedGroupMembers = [];
         document.getElementById('newChatModal').classList.remove('hidden');
         document.getElementById('userSearchInput').value = '';
         document.getElementById('userSearchResults').innerHTML = '';
+        document.getElementById('groupNameField').classList.add('hidden');
+        document.getElementById('groupActions').classList.add('hidden');
+        document.getElementById('selectedMembersContainer').classList.add('hidden');
+        document.getElementById('selectedMembersContainer').innerHTML = '';
+        document.getElementById('newChatTitle').textContent = 'Новый чат';
+        document.getElementById('toggleGroupBtn').style.background = 'transparent';
         setTimeout(() => document.getElementById('userSearchInput').focus(), 100);
     },
 
     closeNewChat() {
         document.getElementById('newChatModal').classList.add('hidden');
+        this.groupMode = false;
+        this.selectedGroupMembers = [];
+    },
+
+    toggleGroupMode() {
+        this.groupMode = !this.groupMode;
+        this.selectedGroupMembers = [];
+        const btn = document.getElementById('toggleGroupBtn');
+        if (this.groupMode) {
+            document.getElementById('groupNameField').classList.remove('hidden');
+            document.getElementById('groupActions').classList.remove('hidden');
+            document.getElementById('selectedMembersContainer').classList.remove('hidden');
+            document.getElementById('newChatTitle').textContent = 'Новая группа';
+            btn.style.background = 'var(--accent)';
+            btn.style.borderColor = 'var(--accent)';
+        } else {
+            document.getElementById('groupNameField').classList.add('hidden');
+            document.getElementById('groupActions').classList.add('hidden');
+            document.getElementById('selectedMembersContainer').classList.add('hidden');
+            document.getElementById('selectedMembersContainer').innerHTML = '';
+            document.getElementById('newChatTitle').textContent = 'Новый чат';
+            btn.style.background = 'transparent';
+            btn.style.borderColor = '';
+        }
+        document.getElementById('userSearchResults').innerHTML = '';
+        document.getElementById('userSearchInput').value = '';
+    },
+
+    renderSelectedMembers() {
+        const container = document.getElementById('selectedMembersContainer');
+        if (!this.selectedGroupMembers.length) {
+            container.innerHTML = '';
+            container.classList.add('hidden');
+            return;
+        }
+        container.classList.remove('hidden');
+        container.innerHTML = this.selectedGroupMembers.map(u => `
+            <div style="display:flex;align-items:center;gap:4px;background:var(--bg-tertiary);padding:4px 10px 4px 6px;border-radius:8px;font-size:13px">
+                <div class="avatar" style="background:${u.avatar_color || '#6366f1'};width:22px;height:22px;font-size:10px;border-radius:6px">
+                    ${(u.display_name || u.username)[0].toUpperCase()}
+                </div>
+                ${this.escapeHtml(u.display_name)}
+                <span onclick="App.removeGroupMember(${u.id})" style="cursor:pointer;margin-left:4px;color:var(--text-muted)">&times;</span>
+            </div>
+        `).join('');
+    },
+
+    addGroupMember(user) {
+        if (this.selectedGroupMembers.some(m => m.id === user.id)) return;
+        this.selectedGroupMembers.push(user);
+        this.renderSelectedMembers();
+    },
+
+    removeGroupMember(userId) {
+        this.selectedGroupMembers = this.selectedGroupMembers.filter(m => m.id !== userId);
+        this.renderSelectedMembers();
+    },
+
+    async createGroupChat() {
+        const name = document.getElementById('groupNameInput').value.trim();
+        if (!name) { alert('Укажите название группы'); return; }
+        if (!this.selectedGroupMembers.length) { alert('Добавьте хотя бы одного участника'); return; }
+
+        const memberIds = this.selectedGroupMembers.map(m => m.id);
+        const res = await this.api('POST', '/api/conversations/group', { name, member_ids: memberIds });
+        if (res.error) {
+            alert(res.error);
+        } else if (res.conversation_id) {
+            this.closeNewChat();
+            await this.loadConversations();
+            this.openConversation(res.conversation_id);
+        }
     },
 
     async searchUsers(query) {
@@ -440,18 +537,25 @@ const App = {
                 container.innerHTML = '';
                 return;
             }
-            container.innerHTML = users.map(u => `
-                <div class="user-result-item" onclick="App.startChat(${u.id})">
-                    <div class="avatar" style="background:${u.avatar_color || '#6366f1'}">
-                        ${(u.display_name || u.username)[0].toUpperCase()}
-                        ${u.is_online ? '<div class="online-dot"></div>' : ''}
+            container.innerHTML = users.map(u => {
+                const isSelected = this.selectedGroupMembers.some(m => m.id === u.id);
+                const action = this.groupMode
+                    ? `App.addGroupMember(${JSON.stringify(u).replace(/"/g, '&quot;')})`
+                    : `App.startChat(${u.id})`;
+                return `
+                    <div class="user-result-item ${isSelected ? 'selected' : ''}" onclick="${action}" style="${isSelected ? 'opacity:0.5' : ''}">
+                        <div class="avatar" style="background:${u.avatar_color || '#6366f1'}">
+                            ${(u.display_name || u.username)[0].toUpperCase()}
+                            ${u.is_online ? '<div class="online-dot"></div>' : ''}
+                        </div>
+                        <div style="flex:1">
+                            <div class="user-result-name">${this.escapeHtml(u.display_name)}</div>
+                            <div class="user-result-username">@${this.escapeHtml(u.username)}</div>
+                        </div>
+                        ${this.groupMode ? (isSelected ? '<span style="color:var(--success)">&#10003;</span>' : '<span style="color:var(--text-muted)">+</span>') : ''}
                     </div>
-                    <div>
-                        <div class="user-result-name">${this.escapeHtml(u.display_name)}</div>
-                        <div class="user-result-username">@${this.escapeHtml(u.username)}</div>
-                    </div>
-                </div>
-            `).join('');
+                `;
+            }).join('');
         }, 300);
     },
 

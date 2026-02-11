@@ -40,6 +40,43 @@ class Messenger
         return $convId;
     }
 
+    public function createGroupConversation(string $name, int $creatorId, array $memberIds): array
+    {
+        $name = trim($name);
+        if (empty($name)) {
+            return ['error' => 'Укажите название группы'];
+        }
+        if (count($memberIds) < 1) {
+            return ['error' => 'Добавьте хотя бы одного участника'];
+        }
+
+        $allMembers = array_unique(array_merge([$creatorId], $memberIds));
+
+        foreach ($memberIds as $mid) {
+            $exists = $this->db->fetchOne('SELECT id FROM users WHERE id = $1', [(int)$mid]);
+            if (!$exists) {
+                return ['error' => 'Пользователь не найден: ' . $mid];
+            }
+        }
+
+        $this->db->query('INSERT INTO conversations (name, is_group) VALUES ($1, TRUE)', [$name]);
+        $convId = (int)$this->db->getPdo()->lastInsertId('conversations_id_seq');
+
+        foreach ($allMembers as $memberId) {
+            $this->db->query(
+                'INSERT INTO conversation_members (conversation_id, user_id) VALUES ($1, $2)',
+                [$convId, (int)$memberId]
+            );
+        }
+
+        $this->db->query(
+            'INSERT INTO messages (conversation_id, user_id, content, message_type) VALUES ($1, $2, $3, $4)',
+            [$convId, $creatorId, 'создал(а) группу «' . $name . '»', 'system']
+        );
+
+        return ['success' => true, 'conversation_id' => $convId];
+    }
+
     public function getUserConversations(int $userId): array
     {
         $conversations = $this->db->fetchAll(
