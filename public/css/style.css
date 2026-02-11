@@ -654,6 +654,28 @@ body {
     background: var(--bg-hover);
 }
 
+.add-members-panel {
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border);
+    padding: 16px;
+    animation: slideDown 0.2s ease;
+}
+
+@keyframes slideDown {
+    from { opacity: 0; max-height: 0; padding: 0 16px; }
+    to { opacity: 1; max-height: 500px; }
+}
+
+.add-members-panel input {
+    width: 100%;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    font-size: 13px;
+}
+
 .hidden {
     display: none !important;
 }

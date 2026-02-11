@@ -203,6 +203,82 @@ class Messenger
         return ['success' => true, 'message' => $message];
     }
 
+    public function addMembersToConversation(int $conversationId, int $requesterId, array $memberIds): array
+    {
+        $conv = $this->db->fetchOne(
+            'SELECT id, name, is_group FROM conversations WHERE id = $1',
+            [$conversationId]
+        );
+        if (!$conv) {
+            return ['error' => 'Беседа не найдена'];
+        }
+
+        $isMember = $this->db->fetchOne(
+            'SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2',
+            [$conversationId, $requesterId]
+        );
+        if (!$isMember) {
+            return ['error' => 'Нет доступа к этой беседе'];
+        }
+
+        if (!$conv['is_group']) {
+            return ['error' => 'Нельзя добавлять участников в личный чат'];
+        }
+
+        if (empty($memberIds)) {
+            return ['error' => 'Укажите участников для добавления'];
+        }
+
+        $added = [];
+        foreach ($memberIds as $mid) {
+            $mid = (int)$mid;
+            $userExists = $this->db->fetchOne('SELECT id, display_name FROM users WHERE id = $1', [$mid]);
+            if (!$userExists) continue;
+
+            $alreadyMember = $this->db->fetchOne(
+                'SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2',
+                [$conversationId, $mid]
+            );
+            if ($alreadyMember) continue;
+
+            $this->db->query(
+                'INSERT INTO conversation_members (conversation_id, user_id) VALUES ($1, $2)',
+                [$conversationId, $mid]
+            );
+            $added[] = $userExists['display_name'];
+        }
+
+        if (!empty($added)) {
+            $names = implode(', ', $added);
+            $this->db->query(
+                'INSERT INTO messages (conversation_id, user_id, content, message_type) VALUES ($1, $2, $3, $4)',
+                [$conversationId, $requesterId, 'добавил(а) ' . $names, 'system']
+            );
+        }
+
+        return ['success' => true, 'added_count' => count($added)];
+    }
+
+    public function getConversationMembers(int $conversationId, int $requesterId): array
+    {
+        $isMember = $this->db->fetchOne(
+            'SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2',
+            [$conversationId, $requesterId]
+        );
+        if (!$isMember) {
+            return ['error' => 'Нет доступа'];
+        }
+
+        return $this->db->fetchAll(
+            'SELECT u.id, u.username, u.display_name, u.avatar_color, u.is_online
+             FROM users u
+             JOIN conversation_members cm ON cm.user_id = u.id
+             WHERE cm.conversation_id = $1
+             ORDER BY u.display_name',
+            [$conversationId]
+        );
+    }
+
     public function searchUsers(string $query, int $currentUserId): array
     {
         $query = '%' . trim(strtolower($query)) . '%';

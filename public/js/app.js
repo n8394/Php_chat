@@ -272,9 +272,22 @@ const App = {
             <div class="chat-header">
                 <button class="icon-btn" onclick="App.closeChat()" style="display:none" id="backBtn">&larr;</button>
                 <div class="avatar" style="background:${color}">${conv.is_group ? '&#128101;' : initial}</div>
-                <div class="chat-header-info">
+                <div class="chat-header-info" ${conv.is_group ? `onclick="App.showGroupMembers()" style="cursor:pointer"` : ''}>
                     <div class="chat-header-name">${this.escapeHtml(conv.name)}</div>
                     <div class="chat-header-status ${isOnline ? 'online' : ''}">${statusText}</div>
+                </div>
+                ${conv.is_group ? `<button class="icon-btn" onclick="App.openAddMembers()" title="Добавить участника" style="margin-left:auto;font-size:18px">&#43;</button>` : ''}
+            </div>
+            <div class="add-members-panel hidden" id="addMembersPanel">
+                <div class="add-members-content">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+                        <h4 style="margin:0;font-size:14px">Добавить участников</h4>
+                        <span onclick="App.closeAddMembers()" style="cursor:pointer;color:var(--text-muted);font-size:18px">&times;</span>
+                    </div>
+                    <div id="addMembersSelected" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>
+                    <input type="text" placeholder="Поиск..." id="addMembersSearch" oninput="App.searchUsersForAdd(this.value)" style="font-size:13px;padding:8px 12px">
+                    <div id="addMembersResults" style="max-height:200px;overflow-y:auto;margin-top:8px"></div>
+                    <button class="btn" onclick="App.confirmAddMembers()" style="margin-top:10px;font-size:13px;padding:8px">Добавить</button>
                 </div>
             </div>
             <div class="messages-container" id="messagesContainer"></div>
@@ -565,6 +578,140 @@ const App = {
             this.closeNewChat();
             await this.loadConversations();
             this.openConversation(res.conversation_id);
+        }
+    },
+
+    addMembersToAdd: [],
+
+    openAddMembers() {
+        this.addMembersToAdd = [];
+        const panel = document.getElementById('addMembersPanel');
+        if (panel) {
+            panel.querySelector('.add-members-content').innerHTML = `
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+                    <h4 style="margin:0;font-size:14px">Добавить участников</h4>
+                    <span onclick="App.closeAddMembers()" style="cursor:pointer;color:var(--text-muted);font-size:18px">&times;</span>
+                </div>
+                <div id="addMembersSelected" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>
+                <input type="text" placeholder="Поиск..." id="addMembersSearch" oninput="App.searchUsersForAdd(this.value)" style="font-size:13px;padding:8px 12px">
+                <div id="addMembersResults" style="max-height:200px;overflow-y:auto;margin-top:8px"></div>
+                <button class="btn" onclick="App.confirmAddMembers()" style="margin-top:10px;font-size:13px;padding:8px">Добавить</button>
+            `;
+            panel.classList.remove('hidden');
+            setTimeout(() => document.getElementById('addMembersSearch').focus(), 100);
+        }
+    },
+
+    closeAddMembers() {
+        const panel = document.getElementById('addMembersPanel');
+        if (panel) panel.classList.add('hidden');
+        this.addMembersToAdd = [];
+    },
+
+    addMemberToAdd(user) {
+        if (this.addMembersToAdd.some(m => m.id === user.id)) return;
+        this.addMembersToAdd.push(user);
+        this.renderAddMembersSelected();
+    },
+
+    removeMemberToAdd(userId) {
+        this.addMembersToAdd = this.addMembersToAdd.filter(m => m.id !== userId);
+        this.renderAddMembersSelected();
+    },
+
+    renderAddMembersSelected() {
+        const container = document.getElementById('addMembersSelected');
+        if (!container) return;
+        container.innerHTML = this.addMembersToAdd.map(u => `
+            <div style="display:flex;align-items:center;gap:4px;background:var(--bg-tertiary);padding:4px 10px 4px 6px;border-radius:8px;font-size:13px">
+                <div class="avatar" style="background:${u.avatar_color || '#6366f1'};width:22px;height:22px;font-size:10px;border-radius:6px">
+                    ${(u.display_name || u.username)[0].toUpperCase()}
+                </div>
+                ${this.escapeHtml(u.display_name)}
+                <span onclick="App.removeMemberToAdd(${u.id})" style="cursor:pointer;margin-left:4px;color:var(--text-muted)">&times;</span>
+            </div>
+        `).join('');
+    },
+
+    async searchUsersForAdd(query) {
+        clearTimeout(this.addSearchDebounce);
+        if (query.length < 2) {
+            document.getElementById('addMembersResults').innerHTML = '';
+            return;
+        }
+        this.addSearchDebounce = setTimeout(async () => {
+            const users = await this.api('GET', `/api/users/search?q=${encodeURIComponent(query)}`);
+            const container = document.getElementById('addMembersResults');
+            if (!Array.isArray(users) || !container) return;
+
+            const existingIds = (this.currentConversation?.members || []).map(m => m.id);
+
+            container.innerHTML = users.map(u => {
+                const alreadyInGroup = existingIds.includes(u.id);
+                const isSelected = this.addMembersToAdd.some(m => m.id === u.id);
+                if (alreadyInGroup) return '';
+                return `
+                    <div class="user-result-item ${isSelected ? 'selected' : ''}" onclick="App.addMemberToAdd(${JSON.stringify(u).replace(/"/g, '&quot;')})" style="${isSelected ? 'opacity:0.5' : ''}">
+                        <div class="avatar" style="background:${u.avatar_color || '#6366f1'}">
+                            ${(u.display_name || u.username)[0].toUpperCase()}
+                            ${u.is_online ? '<div class="online-dot"></div>' : ''}
+                        </div>
+                        <div style="flex:1">
+                            <div class="user-result-name">${this.escapeHtml(u.display_name)}</div>
+                            <div class="user-result-username">@${this.escapeHtml(u.username)}</div>
+                        </div>
+                        ${isSelected ? '<span style="color:var(--success)">&#10003;</span>' : '<span style="color:var(--text-muted)">+</span>'}
+                    </div>
+                `;
+            }).join('');
+        }, 300);
+    },
+
+    async confirmAddMembers() {
+        if (!this.addMembersToAdd.length || !this.currentConversation) return;
+        const memberIds = this.addMembersToAdd.map(m => m.id);
+        const res = await this.api('POST', '/api/conversations/members', {
+            conversation_id: this.currentConversation.id,
+            member_ids: memberIds
+        });
+        if (res.error) {
+            alert(res.error);
+        } else {
+            this.closeAddMembers();
+            await this.loadConversations();
+            this.openConversation(this.currentConversation.id);
+        }
+    },
+
+    async showGroupMembers() {
+        if (!this.currentConversation || !this.currentConversation.is_group) return;
+        const members = await this.api('GET', `/api/conversations/members/${this.currentConversation.id}`);
+        if (!Array.isArray(members)) return;
+
+        const panel = document.getElementById('addMembersPanel');
+        if (panel) {
+            panel.classList.remove('hidden');
+            panel.querySelector('.add-members-content').innerHTML = `
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+                    <h4 style="margin:0;font-size:14px">Участники (${members.length})</h4>
+                    <span onclick="App.closeAddMembers()" style="cursor:pointer;color:var(--text-muted);font-size:18px">&times;</span>
+                </div>
+                <div style="max-height:300px;overflow-y:auto">
+                    ${members.map(m => `
+                        <div class="user-result-item" style="padding:8px 0">
+                            <div class="avatar" style="background:${m.avatar_color || '#6366f1'}">
+                                ${(m.display_name || m.username)[0].toUpperCase()}
+                                ${m.is_online ? '<div class="online-dot"></div>' : ''}
+                            </div>
+                            <div>
+                                <div class="user-result-name">${this.escapeHtml(m.display_name)}</div>
+                                <div class="user-result-username">@${this.escapeHtml(m.username)}</div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+                <button class="btn" onclick="App.openAddMembers()" style="margin-top:12px;font-size:13px;padding:8px">Добавить участников</button>
+            `;
         }
     },
 

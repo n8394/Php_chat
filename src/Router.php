@@ -83,6 +83,21 @@ class Router
                 }
             ),
 
+            $method === 'POST' && $uri === '/api/conversations/members' => $this->requireAuth(
+                function ($uid) use ($body, $messenger) {
+                    $convId = (int)($body['conversation_id'] ?? 0);
+                    $memberIds = $body['member_ids'] ?? [];
+                    $this->json($messenger->addMembersToConversation($convId, $uid, $memberIds));
+                }
+            ),
+
+            $method === 'GET' && str_starts_with($uri, '/api/conversations/members/') => $this->requireAuth(
+                function ($uid) use ($uri, $messenger) {
+                    $convId = (int)basename($uri);
+                    $this->json($messenger->getConversationMembers($convId, $uid));
+                }
+            ),
+
             $method === 'GET' && $uri === '/api/poll' => $this->handlePoll($messenger),
 
             default => $this->json(['error' => 'Not found'], 404),

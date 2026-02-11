@@ -35,6 +35,8 @@ public/
 - GET /api/users/search?q= - Search users
 - POST /api/conversations/direct - Create/get direct conversation
 - POST /api/conversations/group - Create group conversation
+- POST /api/conversations/members - Add members to existing group chat
+- GET /api/conversations/members/{convId} - Get conversation members list
 - GET /api/poll - Long polling for new messages
 
 ## Database Tables
