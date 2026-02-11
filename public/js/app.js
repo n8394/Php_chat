@@ -9,6 +9,8 @@ const App = {
     groupMode: false,
     selectedGroupMembers: [],
     notificationsEnabled: false,
+    notificationSound: null,
+    toastQueue: [],
 
     async init() {
         try {
@@ -25,39 +27,126 @@ const App = {
         }
     },
 
-    async initNotifications() {
-        if (!('Notification' in window)) return;
-        if (Notification.permission === 'granted') {
-            this.notificationsEnabled = true;
-        } else if (Notification.permission !== 'denied') {
-            const perm = await Notification.requestPermission();
-            this.notificationsEnabled = perm === 'granted';
+    initNotifications() {
+        this.createNotificationSound();
+
+        if ('Notification' in window && Notification.permission === 'default') {
+            Notification.requestPermission().then(p => {
+                this.notificationsEnabled = p === 'granted';
+            });
+        } else if ('Notification' in window) {
+            this.notificationsEnabled = Notification.permission === 'granted';
+        }
+
+        let container = document.getElementById('toastContainer');
+        if (!container) {
+            container = document.createElement('div');
+            container.id = 'toastContainer';
+            container.className = 'toast-container';
+            document.body.appendChild(container);
         }
     },
 
+    createNotificationSound() {
+        try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            this.audioCtx = ctx;
+            document.addEventListener('click', () => {
+                if (ctx.state === 'suspended') ctx.resume();
+            }, { once: true });
+            document.addEventListener('touchstart', () => {
+                if (ctx.state === 'suspended') ctx.resume();
+            }, { once: true });
+        } catch(e) {}
+    },
+
+    playNotificationSound() {
+        try {
+            if (!this.audioCtx) return;
+            const ctx = this.audioCtx;
+            if (ctx.state === 'suspended') return;
+
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(880, ctx.currentTime);
+            osc.frequency.setValueAtTime(1100, ctx.currentTime + 0.08);
+            osc.frequency.setValueAtTime(880, ctx.currentTime + 0.16);
+
+            gain.gain.setValueAtTime(0.15, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+
+            osc.start(ctx.currentTime);
+            osc.stop(ctx.currentTime + 0.3);
+        } catch(e) {}
+    },
+
     showNotification(msg) {
-        if (!this.notificationsEnabled || document.hasFocus()) return;
         if (msg.user_id == this.user?.id) return;
+        if (msg.message_type === 'system') return;
 
-        const title = msg.display_name || 'Новое сообщение';
-        const body = msg.content.length > 100 ? msg.content.substring(0, 100) + '...' : msg.content;
-        const convName = this.conversations.find(c => c.id == msg.conversation_id)?.name;
+        const isInCurrentChat = this.currentConversation &&
+            this.currentConversation.id == msg.conversation_id &&
+            document.hasFocus();
+        if (isInCurrentChat) return;
 
-        const notification = new Notification(title, {
-            body: convName ? `[${convName}] ${body}` : body,
-            icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect fill="%236366f1" rx="20" width="100" height="100"/><text x="50" y="68" text-anchor="middle" fill="white" font-size="50">💬</text></svg>',
-            tag: 'msg-' + msg.conversation_id,
-            renotify: true,
-            silent: false
+        this.playNotificationSound();
+        this.showToast(msg);
+
+        if (this.notificationsEnabled && !document.hasFocus() && 'Notification' in window) {
+            try {
+                const title = msg.display_name || 'Новое сообщение';
+                const body = msg.content.length > 100 ? msg.content.substring(0, 100) + '...' : msg.content;
+                const n = new Notification(title, { body, tag: 'msg-' + msg.conversation_id, renotify: true });
+                n.onclick = () => { window.focus(); this.openConversation(msg.conversation_id); n.close(); };
+                setTimeout(() => n.close(), 5000);
+            } catch(e) {}
+        }
+    },
+
+    showToast(msg) {
+        const container = document.getElementById('toastContainer');
+        if (!container) return;
+
+        const conv = this.conversations.find(c => c.id == msg.conversation_id);
+        const convName = conv?.name || msg.display_name || '';
+        const text = msg.content.length > 80 ? msg.content.substring(0, 80) + '...' : msg.content;
+        const color = msg.avatar_color || '#6366f1';
+        const initial = (msg.display_name || '?')[0].toUpperCase();
+
+        const toast = document.createElement('div');
+        toast.className = 'toast-notification';
+        toast.innerHTML = `
+            <div class="toast-avatar" style="background:${color}">${initial}</div>
+            <div class="toast-body">
+                <div class="toast-sender">${this.escapeHtml(conv?.is_group ? convName + ' — ' + msg.display_name : msg.display_name)}</div>
+                <div class="toast-text">${this.escapeHtml(text)}</div>
+            </div>
+            <span class="toast-close">&times;</span>
+        `;
+
+        toast.addEventListener('click', (e) => {
+            if (e.target.classList.contains('toast-close')) {
+                toast.classList.add('toast-hide');
+                setTimeout(() => toast.remove(), 300);
+                return;
+            }
+            this.openConversation(msg.conversation_id);
+            toast.remove();
         });
 
-        notification.onclick = () => {
-            window.focus();
-            this.openConversation(msg.conversation_id);
-            notification.close();
-        };
+        container.appendChild(toast);
+        requestAnimationFrame(() => toast.classList.add('toast-show'));
 
-        setTimeout(() => notification.close(), 5000);
+        setTimeout(() => {
+            if (toast.parentNode) {
+                toast.classList.add('toast-hide');
+                setTimeout(() => toast.remove(), 300);
+            }
+        }, 4000);
     },
 
     async api(method, url, body = null) {
