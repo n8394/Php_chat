@@ -8,6 +8,7 @@ const App = {
     searchDebounce: null,
     groupMode: false,
     selectedGroupMembers: [],
+    notificationsEnabled: false,
 
     async init() {
         try {
@@ -15,12 +16,48 @@ const App = {
             if (res.user) {
                 this.user = res.user;
                 this.showMessenger();
+                this.initNotifications();
             } else {
                 this.showAuth();
             }
         } catch {
             this.showAuth();
         }
+    },
+
+    async initNotifications() {
+        if (!('Notification' in window)) return;
+        if (Notification.permission === 'granted') {
+            this.notificationsEnabled = true;
+        } else if (Notification.permission !== 'denied') {
+            const perm = await Notification.requestPermission();
+            this.notificationsEnabled = perm === 'granted';
+        }
+    },
+
+    showNotification(msg) {
+        if (!this.notificationsEnabled || document.hasFocus()) return;
+        if (msg.user_id == this.user?.id) return;
+
+        const title = msg.display_name || 'Новое сообщение';
+        const body = msg.content.length > 100 ? msg.content.substring(0, 100) + '...' : msg.content;
+        const convName = this.conversations.find(c => c.id == msg.conversation_id)?.name;
+
+        const notification = new Notification(title, {
+            body: convName ? `[${convName}] ${body}` : body,
+            icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect fill="%236366f1" rx="20" width="100" height="100"/><text x="50" y="68" text-anchor="middle" fill="white" font-size="50">💬</text></svg>',
+            tag: 'msg-' + msg.conversation_id,
+            renotify: true,
+            silent: false
+        });
+
+        notification.onclick = () => {
+            window.focus();
+            this.openConversation(msg.conversation_id);
+            notification.close();
+        };
+
+        setTimeout(() => notification.close(), 5000);
     },
 
     async api(method, url, body = null) {
@@ -426,6 +463,8 @@ const App = {
             const res = await this.api('GET', url);
 
             if (res.messages && res.messages.length > 0) {
+                res.messages.forEach(m => this.showNotification(m));
+
                 if (this.currentConversation) {
                     const newMsgs = res.messages.filter(m =>
                         m.conversation_id == this.currentConversation.id &&
