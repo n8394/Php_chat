@@ -1,0 +1,501 @@
+const App = {
+    user: null,
+    conversations: [],
+    currentConversation: null,
+    messages: [],
+    pollTimer: null,
+    lastMessageId: 0,
+    searchDebounce: null,
+
+    async init() {
+        try {
+            const res = await this.api('GET', '/api/me');
+            if (res.user) {
+                this.user = res.user;
+                this.showMessenger();
+            } else {
+                this.showAuth();
+            }
+        } catch {
+            this.showAuth();
+        }
+    },
+
+    async api(method, url, body = null) {
+        const opts = { method, headers: {} };
+        if (body) {
+            opts.headers['Content-Type'] = 'application/json';
+            opts.body = JSON.stringify(body);
+        }
+        const res = await fetch(url, opts);
+        return res.json();
+    },
+
+    showAuth() {
+        document.getElementById('app').innerHTML = `
+            <div class="auth-container">
+                <div class="auth-card">
+                    <h1>Messenger</h1>
+                    <p class="subtitle">Realtime общение</p>
+                    <div class="error-msg" id="authError"></div>
+                    <div id="loginForm">
+                        <div class="form-group">
+                            <label>Имя пользователя</label>
+                            <input type="text" id="loginUsername" placeholder="username" autocomplete="username">
+                        </div>
+                        <div class="form-group">
+                            <label>Пароль</label>
+                            <input type="password" id="loginPassword" placeholder="••••••" autocomplete="current-password">
+                        </div>
+                        <button class="btn" onclick="App.login()">Войти</button>
+                        <div class="auth-switch">
+                            Нет аккаунта? <a onclick="App.showRegister()">Зарегистрироваться</a>
+                        </div>
+                    </div>
+                    <div id="registerForm" class="hidden">
+                        <div class="form-group">
+                            <label>Имя пользователя</label>
+                            <input type="text" id="regUsername" placeholder="username" autocomplete="username">
+                        </div>
+                        <div class="form-group">
+                            <label>Отображаемое имя</label>
+                            <input type="text" id="regDisplayName" placeholder="Ваше имя">
+                        </div>
+                        <div class="form-group">
+                            <label>Пароль</label>
+                            <input type="password" id="regPassword" placeholder="Минимум 6 символов" autocomplete="new-password">
+                        </div>
+                        <button class="btn" onclick="App.register()">Создать аккаунт</button>
+                        <div class="auth-switch">
+                            Уже есть аккаунт? <a onclick="App.showLogin()">Войти</a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        document.querySelectorAll('.auth-card input').forEach(input => {
+            input.addEventListener('keydown', e => {
+                if (e.key === 'Enter') {
+                    const loginForm = document.getElementById('loginForm');
+                    if (!loginForm.classList.contains('hidden')) {
+                        App.login();
+                    } else {
+                        App.register();
+                    }
+                }
+            });
+        });
+    },
+
+    showLogin() {
+        document.getElementById('loginForm').classList.remove('hidden');
+        document.getElementById('registerForm').classList.add('hidden');
+        document.getElementById('authError').style.display = 'none';
+    },
+
+    showRegister() {
+        document.getElementById('loginForm').classList.add('hidden');
+        document.getElementById('registerForm').classList.remove('hidden');
+        document.getElementById('authError').style.display = 'none';
+    },
+
+    showError(msg) {
+        const el = document.getElementById('authError');
+        el.textContent = msg;
+        el.style.display = 'block';
+    },
+
+    async login() {
+        const username = document.getElementById('loginUsername').value;
+        const password = document.getElementById('loginPassword').value;
+        const res = await this.api('POST', '/api/login', { username, password });
+        if (res.error) {
+            this.showError(res.error);
+        } else {
+            this.user = res.user;
+            this.showMessenger();
+        }
+    },
+
+    async register() {
+        const username = document.getElementById('regUsername').value;
+        const display_name = document.getElementById('regDisplayName').value;
+        const password = document.getElementById('regPassword').value;
+        const res = await this.api('POST', '/api/register', { username, password, display_name });
+        if (res.error) {
+            this.showError(res.error);
+        } else {
+            this.user = res.user;
+            await this.api('POST', '/api/login', { username, password });
+            this.showMessenger();
+        }
+    },
+
+    showMessenger() {
+        document.getElementById('app').innerHTML = `
+            <div class="messenger">
+                <div class="sidebar">
+                    <div class="sidebar-header">
+                        <h2>Messenger</h2>
+                        <div class="sidebar-actions">
+                            <button class="icon-btn" onclick="App.openNewChat()" title="Новый чат">+</button>
+                            <div class="user-menu">
+                                <button class="icon-btn" onclick="App.toggleUserMenu()" title="Меню">&#9776;</button>
+                                <div class="user-menu-dropdown hidden" id="userMenu">
+                                    <button onclick="App.logout()">Выйти</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="search-box">
+                        <input type="text" placeholder="Поиск..." id="searchInput" oninput="App.handleSearch(this.value)">
+                    </div>
+                    <div class="conversations-list" id="conversationsList"></div>
+                </div>
+                <div class="chat-area" id="chatArea">
+                    <div class="chat-placeholder">
+                        <div class="icon">&#128172;</div>
+                        <p>Выберите чат или начните новый</p>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-overlay hidden" id="newChatModal">
+                <div class="modal">
+                    <h3>Новый чат</h3>
+                    <input type="text" placeholder="Поиск пользователей..." id="userSearchInput" oninput="App.searchUsers(this.value)">
+                    <div class="user-search-results" id="userSearchResults"></div>
+                    <button class="btn" style="margin-top:12px;background:var(--border)" onclick="App.closeNewChat()">Отмена</button>
+                </div>
+            </div>
+        `;
+
+        this.loadConversations();
+        this.startPolling();
+    },
+
+    toggleUserMenu() {
+        document.getElementById('userMenu').classList.toggle('hidden');
+    },
+
+    async logout() {
+        await this.api('POST', '/api/logout');
+        this.stopPolling();
+        this.user = null;
+        this.currentConversation = null;
+        this.showAuth();
+    },
+
+    async loadConversations() {
+        this.conversations = await this.api('GET', '/api/conversations');
+        this.renderConversations();
+    },
+
+    renderConversations() {
+        const list = document.getElementById('conversationsList');
+        if (!list) return;
+
+        if (!this.conversations.length) {
+            list.innerHTML = `
+                <div class="empty-conversations">
+                    <div class="icon">&#128172;</div>
+                    <p>Нет чатов</p>
+                    <p style="font-size:12px;margin-top:8px">Нажмите + чтобы начать общение</p>
+                </div>
+            `;
+            return;
+        }
+
+        list.innerHTML = this.conversations.map(conv => {
+            const isActive = this.currentConversation && this.currentConversation.id === conv.id;
+            const initial = (conv.name || '?')[0].toUpperCase();
+            const color = conv.other_user?.avatar_color || '#6366f1';
+            const isOnline = conv.other_user?.is_online;
+            const lastMsg = conv.last_message;
+            const lastText = lastMsg
+                ? (lastMsg.user_id == this.user.id ? 'Вы: ' : '') + this.truncate(lastMsg.content, 35)
+                : 'Нет сообщений';
+            const time = lastMsg ? this.formatTime(lastMsg.created_at) : '';
+
+            return `
+                <div class="conversation-item ${isActive ? 'active' : ''}" onclick="App.openConversation(${conv.id})">
+                    <div class="avatar" style="background:${color}">
+                        ${initial}
+                        ${isOnline ? '<div class="online-dot"></div>' : ''}
+                    </div>
+                    <div class="conversation-info">
+                        <div class="conversation-name">${this.escapeHtml(conv.name)}</div>
+                        <div class="conversation-last-msg">${this.escapeHtml(lastText)}</div>
+                    </div>
+                    <div class="conversation-meta">
+                        <div class="conversation-time">${time}</div>
+                        ${conv.unread_count > 0 ? `<div class="unread-badge">${conv.unread_count}</div>` : ''}
+                    </div>
+                </div>
+            `;
+        }).join('');
+    },
+
+    async openConversation(convId) {
+        const conv = this.conversations.find(c => c.id === convId);
+        if (!conv) return;
+
+        this.currentConversation = conv;
+        this.messages = [];
+        this.lastMessageId = 0;
+
+        const chatArea = document.getElementById('chatArea');
+        chatArea.classList.add('visible');
+
+        const color = conv.other_user?.avatar_color || '#6366f1';
+        const initial = (conv.name || '?')[0].toUpperCase();
+        const isOnline = conv.other_user?.is_online;
+
+        chatArea.innerHTML = `
+            <div class="chat-header">
+                <button class="icon-btn" onclick="App.closeChat()" style="display:none" id="backBtn">&larr;</button>
+                <div class="avatar" style="background:${color}">${initial}</div>
+                <div class="chat-header-info">
+                    <div class="chat-header-name">${this.escapeHtml(conv.name)}</div>
+                    <div class="chat-header-status ${isOnline ? 'online' : ''}">${isOnline ? 'В сети' : 'Не в сети'}</div>
+                </div>
+            </div>
+            <div class="messages-container" id="messagesContainer"></div>
+            <div class="message-input-area">
+                <div class="message-input-wrapper">
+                    <textarea id="messageInput" placeholder="Введите сообщение..." rows="1" onkeydown="App.handleInputKey(event)"></textarea>
+                    <button class="send-btn" onclick="App.sendMessage()">&#10148;</button>
+                </div>
+            </div>
+        `;
+
+        if (window.innerWidth <= 768) {
+            document.getElementById('backBtn').style.display = 'flex';
+        }
+
+        await this.loadMessages(convId);
+        this.renderConversations();
+
+        const input = document.getElementById('messageInput');
+        if (input) {
+            input.focus();
+            input.addEventListener('input', function () {
+                this.style.height = 'auto';
+                this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+            });
+        }
+    },
+
+    closeChat() {
+        const chatArea = document.getElementById('chatArea');
+        chatArea.classList.remove('visible');
+        this.currentConversation = null;
+    },
+
+    async loadMessages(convId) {
+        const msgs = await this.api('GET', `/api/messages/${convId}`);
+        if (Array.isArray(msgs)) {
+            this.messages = msgs;
+            if (msgs.length > 0) {
+                this.lastMessageId = msgs[msgs.length - 1].id;
+            }
+            this.renderMessages();
+        }
+    },
+
+    renderMessages() {
+        const container = document.getElementById('messagesContainer');
+        if (!container) return;
+
+        let html = '';
+        let lastDate = '';
+
+        this.messages.forEach(msg => {
+            const msgDate = new Date(msg.created_at).toLocaleDateString('ru-RU');
+            if (msgDate !== lastDate) {
+                lastDate = msgDate;
+                html += `<div class="date-separator"><span>${msgDate}</span></div>`;
+            }
+
+            const isOwn = msg.user_id == this.user.id;
+            const initial = (msg.display_name || '?')[0].toUpperCase();
+            const time = this.formatTime(msg.created_at);
+
+            html += `
+                <div class="message ${isOwn ? 'own' : 'other'}">
+                    <div class="avatar" style="background:${msg.avatar_color || '#6366f1'}">${initial}</div>
+                    <div class="message-bubble">
+                        ${!isOwn ? `<div class="message-sender">${this.escapeHtml(msg.display_name)}</div>` : ''}
+                        <div>${this.formatMessageContent(msg.content)}</div>
+                        <div class="message-time">${time}</div>
+                    </div>
+                </div>
+            `;
+        });
+
+        container.innerHTML = html;
+        container.scrollTop = container.scrollHeight;
+    },
+
+    formatMessageContent(text) {
+        text = this.escapeHtml(text);
+        text = text.replace(/(https?:\/\/[^\s]+)/g, '<a href="$1" target="_blank" style="color:var(--accent-hover)">$1</a>');
+        text = text.replace(/\n/g, '<br>');
+        return text;
+    },
+
+    handleInputKey(event) {
+        if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            this.sendMessage();
+        }
+    },
+
+    async sendMessage() {
+        const input = document.getElementById('messageInput');
+        if (!input) return;
+
+        const content = input.value.trim();
+        if (!content || !this.currentConversation) return;
+
+        input.value = '';
+        input.style.height = 'auto';
+
+        const res = await this.api('POST', '/api/messages/send', {
+            conversation_id: this.currentConversation.id,
+            content
+        });
+
+        if (res.message) {
+            this.messages.push(res.message);
+            this.lastMessageId = res.message.id;
+            this.renderMessages();
+            this.loadConversations();
+        }
+    },
+
+    startPolling() {
+        this.stopPolling();
+        this.poll();
+    },
+
+    stopPolling() {
+        if (this.pollTimer) {
+            clearTimeout(this.pollTimer);
+            this.pollTimer = null;
+        }
+    },
+
+    async poll() {
+        try {
+            let url = '/api/poll?since=' + encodeURIComponent(new Date(Date.now() - 3000).toISOString().replace('T', ' ').substring(0, 19));
+            if (this.currentConversation && this.lastMessageId) {
+                url += `&conversation_id=${this.currentConversation.id}&after_id=${this.lastMessageId}`;
+            }
+
+            const res = await this.api('GET', url);
+
+            if (res.messages && res.messages.length > 0) {
+                if (this.currentConversation) {
+                    const newMsgs = res.messages.filter(m =>
+                        m.conversation_id == this.currentConversation.id &&
+                        !this.messages.some(existing => existing.id == m.id)
+                    );
+                    if (newMsgs.length > 0) {
+                        this.messages.push(...newMsgs);
+                        this.lastMessageId = newMsgs[newMsgs.length - 1].id;
+                        this.renderMessages();
+                    }
+                }
+                this.loadConversations();
+            }
+        } catch (e) {
+            console.error('Poll error:', e);
+        }
+
+        this.pollTimer = setTimeout(() => this.poll(), 1500);
+    },
+
+    openNewChat() {
+        document.getElementById('newChatModal').classList.remove('hidden');
+        document.getElementById('userSearchInput').value = '';
+        document.getElementById('userSearchResults').innerHTML = '';
+        setTimeout(() => document.getElementById('userSearchInput').focus(), 100);
+    },
+
+    closeNewChat() {
+        document.getElementById('newChatModal').classList.add('hidden');
+    },
+
+    async searchUsers(query) {
+        clearTimeout(this.searchDebounce);
+        if (query.length < 2) {
+            document.getElementById('userSearchResults').innerHTML = '';
+            return;
+        }
+        this.searchDebounce = setTimeout(async () => {
+            const users = await this.api('GET', `/api/users/search?q=${encodeURIComponent(query)}`);
+            const container = document.getElementById('userSearchResults');
+            if (!Array.isArray(users)) {
+                container.innerHTML = '';
+                return;
+            }
+            container.innerHTML = users.map(u => `
+                <div class="user-result-item" onclick="App.startChat(${u.id})">
+                    <div class="avatar" style="background:${u.avatar_color || '#6366f1'}">
+                        ${(u.display_name || u.username)[0].toUpperCase()}
+                        ${u.is_online ? '<div class="online-dot"></div>' : ''}
+                    </div>
+                    <div>
+                        <div class="user-result-name">${this.escapeHtml(u.display_name)}</div>
+                        <div class="user-result-username">@${this.escapeHtml(u.username)}</div>
+                    </div>
+                </div>
+            `).join('');
+        }, 300);
+    },
+
+    async startChat(userId) {
+        const res = await this.api('POST', '/api/conversations/direct', { user_id: userId });
+        if (res.conversation_id) {
+            this.closeNewChat();
+            await this.loadConversations();
+            this.openConversation(res.conversation_id);
+        }
+    },
+
+    handleSearch(query) {
+        const items = document.querySelectorAll('.conversation-item');
+        const q = query.toLowerCase();
+        items.forEach(item => {
+            const name = item.querySelector('.conversation-name').textContent.toLowerCase();
+            item.style.display = name.includes(q) ? 'flex' : 'none';
+        });
+    },
+
+    escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text || '';
+        return div.innerHTML;
+    },
+
+    truncate(text, max) {
+        if (!text) return '';
+        return text.length > max ? text.substring(0, max) + '...' : text;
+    },
+
+    formatTime(dateStr) {
+        if (!dateStr) return '';
+        const date = new Date(dateStr + (dateStr.includes('Z') ? '' : 'Z'));
+        const now = new Date();
+        const diff = now - date;
+
+        if (diff < 60000) return 'сейчас';
+        if (diff < 3600000) return Math.floor(diff / 60000) + ' мин';
+        if (diff < 86400000) return date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
+        return date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+    }
+};
+
+document.addEventListener('DOMContentLoaded', () => App.init());
