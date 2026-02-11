@@ -38,13 +38,14 @@ class Database
 
     public function query(string $sql, array $params = []): \PDOStatement
     {
-        $i = 0;
-        $sql = preg_replace_callback('/\$(\d+)/', function () use (&$i) {
-            $i++;
+        $expandedParams = [];
+        $sql = preg_replace_callback('/\$(\d+)/', function ($matches) use ($params, &$expandedParams) {
+            $idx = (int)$matches[1] - 1;
+            $expandedParams[] = $params[$idx] ?? null;
             return '?';
         }, $sql);
         $stmt = $this->pdo->prepare($sql);
-        $stmt->execute($params);
+        $stmt->execute($expandedParams);
         return $stmt;
     }
 
